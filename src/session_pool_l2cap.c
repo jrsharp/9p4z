@@ -114,10 +114,12 @@ static void l2cap_session_connected(struct bt_l2cap_chan *chan)
 	LOG_INF("L2CAP session channel connected (MTU: RX=%u, TX=%u) for session %d",
 	        ch->le.rx.mtu, ch->le.tx.mtu, ch->session->session_id);
 
-	/* Reset RX state machine */
+	/* Reset RX state machine, and drop what the last connection on this
+	 * channel left stashed: its first bytes would frame as ours. */
 	ch->rx_len = 0;
 	ch->rx_expected = 0;
 	ch->rx_state = RX_WAIT_SIZE;
+	ch->rx_pending_len = 0;
 
 	/* Fresh TX accounting. Seed the completion clock with now, so the
 	 * first send is measured from the channel opening rather than from
