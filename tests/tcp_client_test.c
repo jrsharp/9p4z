@@ -306,4 +306,81 @@ ZTEST(tcp_client, test_hooks)
 	peer_listen = -1;
 }
 
+/* ---- ninep_dial over tcp ---- */
+
+#include <zephyr/9p/dial.h>
+
+#define DIAL_PORT (TEST_PORT + 3)
+
+static struct ninep_dial_conn dconn;
+static bool auth_called;
+
+static int dial_auth(struct ninep_client *client, uint32_t *afid,
+		     const char **uname, void *ctx)
+{
+	ARG_UNUSED(client);
+	ARG_UNUSED(afid);
+	auth_called = true;
+	*uname = (const char *)ctx;   /* no Tauth: just name ourselves */
+	return 0;
+}
+
+ZTEST(tcp_client, test_dial)
+{
+	char dialstr[48];
+	uint32_t fid;
+	uint8_t data[64];
+	int ret;
+
+	wait_for_network();
+	setup_test_filesystem();
+
+	struct ninep_dial_config cfg = {
+		.max_message_size = 4096,
+		.rx_buf = client_rx_buf,
+		.rx_buf_size = sizeof(client_rx_buf),
+		.auth = dial_auth,
+		.auth_ctx = (void *)"dialer",
+	};
+
+	/* nothing listening yet: refused, and nothing left running */
+	snprintf(dialstr, sizeof(dialstr), "tcp!%s!%d", CLIENT_TEST_HOST, DIAL_PORT);
+	zassert_true(ninep_dial(&dconn, dialstr, &cfg) < 0, "dial to a closed port");
+	zassert_is_null(dconn.transport.priv_data, "a failed dial kept state");
+
+	struct ninep_tcp_config server_config = {
+		.port = DIAL_PORT,
+		.rx_buf_size = sizeof(server_rx_buf),
+	};
+	struct ninep_server_config srv_cfg = {
+		.fs_ops = ninep_sysfs_get_ops(),
+		.fs_ctx = &sysfs,
+		.max_message_size = 8192,
+		.version = "9P2000",
+	};
+
+	zassert_equal(ninep_tcp_transport_init(&server_transport, &server_config,
+					       NULL, NULL), 0);
+	zassert_equal(ninep_server_init(&server, &srv_cfg, &server_transport), 0);
+	zassert_equal(ninep_server_start(&server), 0);
+	k_sleep(K_MSEC(500));
+
+	auth_called = false;
+	ret = ninep_dial(&dconn, dialstr, &cfg);
+	zassert_equal(ret, 0, "ninep_dial: %d", ret);
+	zassert_true(auth_called, "auth hook not called");
+	zassert_equal(ninep_client_walk(&dconn.client, dconn.root_fid, &fid,
+					"test.txt"), 0, "Twalk");
+	zassert_equal(ninep_client_open(&dconn.client, fid, NINEP_OREAD), 0);
+	ret = ninep_client_read(&dconn.client, fid, 0, data, sizeof(data) - 1);
+	zassert_true(ret > 0, "Tread: %d", ret);
+	data[ret] = '\0';
+	zassert_str_equal((char *)data, "Hello from 9P TCP test!\n");
+	ninep_client_clunk(&dconn.client, fid);
+	ninep_hangup(&dconn);
+	zassert_is_null(dconn.transport.priv_data, "hangup kept the state");
+
+	ninep_server_stop(&server);
+}
+
 ZTEST_SUITE(tcp_client, NULL, NULL, NULL, NULL, NULL);

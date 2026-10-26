@@ -16,6 +16,7 @@ target_sources(app PRIVATE
   uart_transport_test.c
   client_server_test.c
   stress_test.c
+  dial_test.c
 )
 
 # TCP tests when networking is enabled: the client transport's on

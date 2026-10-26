@@ -34,6 +34,7 @@ endif()
 
 if(CONFIG_NINEP_CLIENT)
   zephyr_library_sources(src/client.c)
+  zephyr_library_sources(src/dial.c)
 endif()
 
 if(CONFIG_NINEP_TRANSPORT_UART)
