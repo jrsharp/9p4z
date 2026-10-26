@@ -18,7 +18,10 @@ target_sources(app PRIVATE
   stress_test.c
 )
 
-# Only include TCP transport tests when networking is enabled
-if(CONFIG_NETWORKING)
+# TCP tests when networking is enabled: the client transport's on
+# native_sim's host sockets, the server transport's on Zephyr's loopback
+if(CONFIG_NINEP_TRANSPORT_TCP_CLIENT AND CONFIG_NET_NATIVE_OFFLOADED_SOCKETS)
+  target_sources(app PRIVATE tcp_client_test.c)
+elseif(CONFIG_NETWORKING)
   target_sources(app PRIVATE tcp_transport_test.c)
 endif()

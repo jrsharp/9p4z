@@ -222,6 +222,28 @@ config NINEP_TRANSPORT_TCP
 
 	  When CONFIG_NET_IPV6 is disabled, operates in IPv4-only mode.
 
+config NINEP_TRANSPORT_TCP_CLIENT
+	bool "TCP Client Transport"
+	depends on NETWORKING || ARCH_POSIX
+	help
+	  Dial out to a 9P server over TCP: the counterpart of the L2CAP
+	  client transport (ninep_transport_tcp_client_init). Connects once
+	  per ninep_transport_start(); redialing is the caller's. Works over
+	  Zephyr's TCP stack, native_sim's offloaded host sockets and
+	  Emscripten's TCP-over-WebSocket.
+
+config NINEP_TCP_CLIENT_RECV_STACK_SIZE
+	int "TCP client receive thread stack size"
+	depends on NINEP_TRANSPORT_TCP_CLIENT
+	default 16384 if ARCH_POSIX
+	default 3584
+	help
+	  Taken from the heap (or the config's stack_alloc) on connect and
+	  given back on stop. recv_cb runs on it, and a 9P client's decoder
+	  recurses into the caller's namespace: 2560 overflowed there, 3584
+	  holds. native_sim and Emscripten builds, with host-backed stacks
+	  and larger msizes, get 16384.
+
 config NINEP_TCP_SESSION_POOL
 	bool "TCP session pool: several clients at once"
 	depends on NINEP_TRANSPORT_TCP && NINEP_SERVER
