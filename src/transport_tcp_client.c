@@ -37,6 +37,9 @@ struct tcp_client_data {
 
 	void *(*stack_alloc)(size_t size);
 	void (*stack_free)(void *stack);
+	int (*on_connect)(int sock, void *ctx);
+	void (*on_disconnect)(void *ctx);
+	void *ctx;
 
 	bool active;
 	struct ninep_transport *transport;
@@ -188,8 +191,14 @@ static void tcp_client_recv_thread(void *arg1, void *arg2, void *arg3)
 		}
 	}
 
+	/* Still active: the peer went away, not a stop. Tell the owner. */
+	bool dropped = data->active;
+
 	data->active = false;
 	LOG_INF("TCP client recv thread exiting");
+	if (dropped && data->on_disconnect) {
+		data->on_disconnect(data->ctx);
+	}
 }
 
 static int tcp_client_send(struct ninep_transport *transport,
@@ -335,6 +344,19 @@ static int tcp_client_start(struct ninep_transport *transport)
 	LOG_INF("TCP connected to %s:%u (fd=%d)", data->host, data->port,
 		data->sock);
 
+	/* The owner's own exchange first, while the socket still blocks
+	 * and nothing else reads it. */
+	if (data->on_connect) {
+		ret = data->on_connect(data->sock, data->ctx);
+		if (ret < 0) {
+			LOG_WRN("TCP %s:%u: on_connect refused the link: %d",
+				data->host, data->port, ret);
+			zsock_close(data->sock);
+			data->sock = -1;
+			return ret;
+		}
+	}
+
 	/* Non-blocking at the socket level.  Per-call ZSOCK_MSG_DONTWAIT is not
 	 * honored on every backend (native_sim's host sockets on some
 	 * toolchains): without this, a send can block until the server's idle
@@ -464,6 +486,9 @@ int ninep_transport_tcp_client_init(struct ninep_transport *transport,
 						: default_stack_alloc;
 	data->stack_free = config->stack_free ? config->stack_free
 					      : default_stack_free;
+	data->on_connect = config->on_connect;
+	data->on_disconnect = config->on_disconnect;
+	data->ctx = config->ctx;
 	data->transport = transport;
 	strcpy(data->host, config->host);
 

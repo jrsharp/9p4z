@@ -49,6 +49,23 @@ struct ninep_tcp_client_config {
 	void *(*stack_alloc)(size_t size);
 	/** Optional: frees what stack_alloc returned (NULL: k_free) */
 	void (*stack_free)(void *stack);
+	/**
+	 * Optional: run on each new connection before 9P framing starts,
+	 * with the socket still blocking and no receive thread yet -- an
+	 * exchange of the caller's own on it, e.g. logging in to the peer
+	 * before serving it 9P. Return 0 to go on; a negative value closes
+	 * the socket and is what ninep_transport_start() returns.
+	 */
+	int (*on_connect)(int sock, void *ctx);
+	/**
+	 * Optional: the peer went away (end of stream or a receive error),
+	 * from the receive thread, which then exits. Not called when the
+	 * caller stops the transport. To redial, stop and start it again
+	 * from another thread (stop joins the receive thread).
+	 */
+	void (*on_disconnect)(void *ctx);
+	/** Passed to on_connect and on_disconnect */
+	void *ctx;
 };
 
 /**

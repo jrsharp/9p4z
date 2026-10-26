@@ -163,4 +163,147 @@ ZTEST(tcp_client, test_client_transport)
 	ninep_server_stop(&server);
 }
 
+/* ---- the hooks: an exchange before 9P, and the peer going away ---- */
+
+#include <zephyr/net/socket.h>
+#include <zephyr/posix/fcntl.h>
+
+#define HOOK_PORT (TEST_PORT + 1)
+#define GREETING "HI\n"
+
+static K_THREAD_STACK_DEFINE(peer_stack, 4096);
+static struct k_thread peer_thread;
+static K_SEM_DEFINE(peer_release, 0, 1);   /* hold mode: when to hang up */
+static K_SEM_DEFINE(dropped_sem, 0, 1);
+static int peer_listen = -1;
+static bool peer_hold;
+static bool hook_saw_greeting, hook_saw_blocking;
+
+/* Accept one client, greet it, then hang up (at once, or when told). */
+static void peer_fn(void *a, void *b, void *c)
+{
+	int s = zsock_accept(peer_listen, NULL, NULL);
+
+	if (s < 0) {
+		return;
+	}
+	zsock_send(s, GREETING, strlen(GREETING), 0);
+	if (peer_hold) {
+		k_sem_take(&peer_release, K_SECONDS(10));
+	} else {
+		k_sleep(K_MSEC(200));
+	}
+	zsock_close(s);
+}
+
+static void peer_start(bool hold)
+{
+	struct sockaddr_in6 addr = {
+		.sin6_family = AF_INET6,
+		.sin6_port = htons(HOOK_PORT),
+		.sin6_addr = IN6ADDR_ANY_INIT,
+	};
+	int one = 1;
+
+	if (peer_listen < 0) {
+		peer_listen = zsock_socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+		zassert_true(peer_listen >= 0, "peer socket");
+		zsock_setsockopt(peer_listen, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+		zassert_equal(zsock_bind(peer_listen, (struct sockaddr *)&addr,
+					 sizeof(addr)), 0, "peer bind: %d", errno);
+		zassert_equal(zsock_listen(peer_listen, 2), 0, "peer listen");
+	}
+	peer_hold = hold;
+	k_sem_reset(&peer_release);
+	k_thread_create(&peer_thread, peer_stack, K_THREAD_STACK_SIZEOF(peer_stack),
+			peer_fn, NULL, NULL, NULL, 5, 0, K_NO_WAIT);
+}
+
+static int hook_read_greeting(int sock, void *ctx)
+{
+	char got[sizeof(GREETING)] = {0};
+	size_t n = 0;
+
+	ARG_UNUSED(ctx);
+	hook_saw_blocking = !(zsock_fcntl(sock, F_GETFL, 0) & O_NONBLOCK);
+	while (n < strlen(GREETING)) {
+		int r = zsock_recv(sock, got + n, strlen(GREETING) - n, 0);
+
+		if (r <= 0) {
+			return -EIO;
+		}
+		n += r;
+	}
+	hook_saw_greeting = strcmp(got, GREETING) == 0;
+	return 0;
+}
+
+static int hook_refuse(int sock, void *ctx)
+{
+	ARG_UNUSED(sock);
+	ARG_UNUSED(ctx);
+	return -EACCES;
+}
+
+static void hook_dropped(void *ctx)
+{
+	ARG_UNUSED(ctx);
+	k_sem_give(&dropped_sem);
+}
+
+static void hook_init(int (*on_connect)(int, void *))
+{
+	struct ninep_tcp_client_config cfg = {
+		.host = CLIENT_TEST_HOST,
+		.port = HOOK_PORT,
+		.rx_buf = client_rx_buf,
+		.rx_buf_size = sizeof(client_rx_buf),
+		.on_connect = on_connect,
+		.on_disconnect = hook_dropped,
+	};
+
+	zassert_equal(ninep_transport_tcp_client_init(&client_transport, &cfg,
+						      NULL, NULL), 0);
+}
+
+ZTEST(tcp_client, test_hooks)
+{
+	wait_for_network();
+
+	/* on_connect runs first, on a blocking socket; the peer hanging up
+	 * then reaches on_disconnect */
+	k_sem_reset(&dropped_sem);
+	peer_start(false);
+	hook_init(hook_read_greeting);
+	zassert_equal(ninep_transport_start(&client_transport), 0, "start");
+	zassert_true(hook_saw_greeting, "on_connect did not read the greeting");
+	zassert_true(hook_saw_blocking, "the socket was non-blocking in on_connect");
+	zassert_equal(k_sem_take(&dropped_sem, K_SECONDS(3)), 0,
+		      "on_disconnect not called when the peer hung up");
+	ninep_transport_stop(&client_transport);
+	k_thread_join(&peer_thread, K_SECONDS(5));
+
+	/* a refusing on_connect fails the start with its own error */
+	peer_start(false);
+	hook_init(hook_refuse);
+	zassert_equal(ninep_transport_start(&client_transport), -EACCES,
+		      "start did not return on_connect's error");
+	k_thread_join(&peer_thread, K_SECONDS(5));
+
+	/* stopping is not the peer going away */
+	k_sem_reset(&dropped_sem);
+	peer_start(true);
+	hook_init(hook_read_greeting);
+	zassert_equal(ninep_transport_start(&client_transport), 0, "start");
+	ninep_transport_stop(&client_transport);
+	zassert_not_equal(k_sem_take(&dropped_sem, K_MSEC(500)), 0,
+			  "on_disconnect called on a stop");
+	k_sem_give(&peer_release);
+	k_thread_join(&peer_thread, K_SECONDS(5));
+
+	ninep_transport_tcp_client_cleanup(&client_transport);
+	zsock_close(peer_listen);
+	peer_listen = -1;
+}
+
 ZTEST_SUITE(tcp_client, NULL, NULL, NULL, NULL, NULL);
