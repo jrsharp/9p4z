@@ -97,42 +97,43 @@ void ninep_hangup(struct ninep_dial_conn *conn)
 #endif
 }
 
-#if defined(CONFIG_NINEP_TRANSPORT_TCP_CLIENT)
-/* Tversion, the caller's auth, Tattach -- on a client already started. */
-static int dial_attach(struct ninep_dial_conn *conn,
-		       const struct ninep_dial_config *cfg)
+int ninep_dial_attach(struct ninep_client *client,
+		      const struct ninep_dial_config *cfg, uint32_t *root_fid)
 {
 	uint32_t afid = NINEP_NOFID;
-	const char *uname = cfg->uname ? cfg->uname : "guest";
+	const char *uname;
 	int ret;
 
-	if (cfg->retries >= 0) {
-		ninep_client_set_retries(&conn->client, (uint8_t)cfg->retries);
+	if (!client || !cfg || !root_fid) {
+		return -EINVAL;
 	}
-	ret = ninep_client_version(&conn->client);
+	uname = cfg->uname ? cfg->uname : "guest";
+	if (cfg->retries >= 0) {
+		ninep_client_set_retries(client, (uint8_t)cfg->retries);
+	}
+	ret = ninep_client_version(client);
 	if (ret < 0) {
 		LOG_ERR("dial: Tversion failed: %d", ret);
 		return ret;
 	}
 	if (cfg->auth) {
-		ret = cfg->auth(&conn->client, &afid, &uname, cfg->auth_ctx);
+		ret = cfg->auth(client, &afid, &uname, cfg->auth_ctx);
 		if (ret < 0) {
 			LOG_ERR("dial: auth failed: %d", ret);
 			return ret;
 		}
 	}
-	ret = ninep_client_attach(&conn->client, &conn->root_fid, afid, uname,
+	ret = ninep_client_attach(client, root_fid, afid, uname,
 				  cfg->aname ? cfg->aname : "");
 	/* the root fid carries the identity now; the afid is done with */
 	if (afid != NINEP_NOFID) {
-		ninep_client_clunk(&conn->client, afid);
+		ninep_client_clunk(client, afid);
 	}
 	if (ret < 0) {
 		LOG_ERR("dial: Tattach as '%s' failed: %d", uname, ret);
 	}
 	return ret;
 }
-#endif /* CONFIG_NINEP_TRANSPORT_TCP_CLIENT */
 
 int ninep_dial(struct ninep_dial_conn *conn, const char *dialstr,
 	       const struct ninep_dial_config *cfg)
@@ -185,7 +186,7 @@ int ninep_dial(struct ninep_dial_conn *conn, const char *dialstr,
 	/* starts the transport: the connect */
 	ret = ninep_client_init(&conn->client, ccfg, &conn->transport);
 	if (ret == 0) {
-		ret = dial_attach(conn, cfg);
+		ret = ninep_dial_attach(&conn->client, cfg, &conn->root_fid);
 	}
 	if (ret < 0) {
 		ninep_hangup(conn);

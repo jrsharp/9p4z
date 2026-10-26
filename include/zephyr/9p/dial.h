@@ -121,6 +121,18 @@ int ninep_dial(struct ninep_dial_conn *conn, const char *dialstr,
 	       const struct ninep_dial_config *config);
 
 /**
+ * @brief Tversion, the auth hook, Tattach -- on a client already started
+ *
+ * The steps ninep_dial() takes once its client is up, for a client on a
+ * transport the caller set up itself (any net). Uses @p config's uname,
+ * aname, retries and auth; the rest is ignored.
+ *
+ * @return 0 with *root_fid attached, or the failing step's error
+ */
+int ninep_dial_attach(struct ninep_client *client,
+		      const struct ninep_dial_config *config, uint32_t *root_fid);
+
+/**
  * @brief Hang up: stop the transport and free its state
  */
 void ninep_hangup(struct ninep_dial_conn *conn);
