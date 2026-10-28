@@ -167,15 +167,27 @@ static int tcp_send(struct ninep_transport *transport, const uint8_t *buf,
 		return -ENOTCONN;
 	}
 
-	int ret = zsock_send(data->client_sock, buf, len, 0);
+	/* The whole message or nothing: Zephyr's TCP takes what its window
+	 * and buffers hold and returns short, and the rest of a 9P message
+	 * left behind desyncs the stream for good. */
+	size_t off = 0;
 
-	if (ret < 0) {
-		LOG_ERR("Send failed: %d", errno);
-		return -errno;
+	while (off < len) {
+		int ret = zsock_send(data->client_sock, buf + off, len - off, 0);
+
+		if (ret < 0) {
+			if (errno == EAGAIN || errno == ENOBUFS) {
+				k_sleep(K_MSEC(10));
+				continue;
+			}
+			LOG_ERR("Send failed: %d", errno);
+			return -errno;
+		}
+		off += ret;
 	}
 
-	LOG_DBG("Sent %d bytes", ret);
-	return ret;
+	LOG_DBG("Sent %zu bytes", len);
+	return (int)len;
 }
 
 static int tcp_start(struct ninep_transport *transport)
