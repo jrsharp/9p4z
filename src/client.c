@@ -1170,6 +1170,39 @@ int ninep_client_create(struct ninep_client *client, uint32_t fid,
 	return ret;
 }
 
+int ninep_client_wstat(struct ninep_client *client, uint32_t fid,
+                       const struct ninep_stat *stat)
+{
+	uint16_t tag;
+	struct ninep_tag_entry *entry;
+
+	if (!stat) {
+		return -EINVAL;
+	}
+
+	k_mutex_lock(&client->lock, K_FOREVER);
+
+	entry = alloc_tag_locked(client, &tag);
+	if (!entry) {
+		k_mutex_unlock(&client->lock);
+		return -ENOMEM;
+	}
+
+	int len = ninep_build_twstat(entry->tx, client->buf_size, tag, fid, stat);
+	if (len < 0) {
+		free_tag_locked(client, tag);
+		k_mutex_unlock(&client->lock);
+		return len;
+	}
+
+	/* Send and wait — a rename is not idempotent, no retry */
+	int ret = send_and_wait(client, entry, len, 0);
+
+	free_tag_locked(client, tag);
+	k_mutex_unlock(&client->lock);
+	return ret;
+}
+
 int ninep_client_remove(struct ninep_client *client, uint32_t fid)
 {
 	uint16_t tag;

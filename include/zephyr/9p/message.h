@@ -278,6 +278,31 @@ int ninep_build_tcreate(uint8_t *buf, size_t buf_len, uint16_t tag,
 int ninep_build_tremove(uint8_t *buf, size_t buf_len, uint16_t tag, uint32_t fid);
 
 /**
+ * @brief Set every field of a stat to "don't change" for a Twstat
+ *
+ * In a Twstat a field of all ones (and an empty string) leaves that part
+ * of the file as it is.  Set this, then the fields to change: the name
+ * alone renames, the length alone truncates.
+ *
+ * @param stat The stat to fill in
+ */
+void ninep_stat_dontchange(struct ninep_stat *stat);
+
+/**
+ * @brief Build a Twstat message
+ *
+ * @param buf Output buffer
+ * @param buf_len Buffer length
+ * @param tag Message tag
+ * @param fid File identifier whose file changes
+ * @param stat What to change (see ninep_stat_dontchange); NULL strings
+ *             are sent empty
+ * @return Number of bytes written, or negative error code
+ */
+int ninep_build_twstat(uint8_t *buf, size_t buf_len, uint16_t tag, uint32_t fid,
+                       const struct ninep_stat *stat);
+
+/**
  * @brief Build an Rflush message
  *
  * @param buf Output buffer
