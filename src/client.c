@@ -28,17 +28,53 @@ LOG_MODULE_REGISTER(ninep_client, CONFIG_NINEP_LOG_LEVEL);
  * Tag management - lightweight, no per-tag buffers
  */
 
-/* Allocate a tag (caller must hold client->lock) */
+static struct ninep_tag_entry *find_tag_locked(struct ninep_client *client, uint16_t tag);
+
+/*
+ * A tag out this long has lost its request: a thread killed while it
+ * waited (nothing else frees it), or one that will never be answered.
+ * Every live request gives its tag back well before: its waits are
+ * timeout_ms each, and the Tflush's 2 s.
+ */
+#define NINEP_TAG_LOST_MS(c) \
+	((int64_t)(c)->config->timeout_ms * ((c)->max_retries + 2) + 60000)
+
+/* Allocate a tag (caller must hold client->lock).  The number wraps; it
+ * skips NOTAG and any still in use, which a long-waiting request may be.
+ * With none free, one lost (NINEP_TAG_LOST_MS) is taken back. */
 static struct ninep_tag_entry *alloc_tag_locked(struct ninep_client *client, uint16_t *tag)
 {
 	for (size_t i = 0; i < client->max_tags; i++) {
+		if (client->tags[i].in_use &&
+		    k_uptime_get() - client->tags[i].since > NINEP_TAG_LOST_MS(client)) {
+			bool lastfree = true;
+
+			for (size_t j = 0; j < client->max_tags; j++) {
+				if (!client->tags[j].in_use) {
+					lastfree = false;
+					break;
+				}
+			}
+			if (lastfree) {
+				LOG_WRN("tag %u: out for %lld s; taking it back",
+					client->tags[i].tag,
+					(k_uptime_get() - client->tags[i].since) / 1000);
+				client->tags[i].in_use = false;
+			}
+		}
 		if (!client->tags[i].in_use) {
+			client->tags[i].since = k_uptime_get();
+			uint16_t t;
+
+			do {
+				t = client->next_tag++;
+			} while (t == NINEP_NOTAG || find_tag_locked(client, t) != NULL);
 			client->tags[i].in_use = true;
 			client->tags[i].complete = false;
 			client->tags[i].error = 0;
 			client->tags[i].user_ctx = NULL;
-			*tag = client->next_tag++;
-			client->tags[i].tag = *tag;
+			*tag = t;
+			client->tags[i].tag = t;
 			return &client->tags[i];
 		}
 	}
@@ -338,7 +374,7 @@ static void flush_tag_locked(struct ninep_client *client, uint16_t oldtag)
 						len);
 		k_mutex_lock(&client->lock, K_FOREVER);
 
-		if (sret == 0) {
+		if (sret >= 0) {	/* the bytes sent */
 			/* Wait briefly for Rflush; best-effort regardless. */
 			(void)wait_for_tag(client, fentry, 2000);
 		}
@@ -451,6 +487,30 @@ static int send_and_wait(struct ninep_client *client,
 		entry->complete = false;
 		entry->error = 0;
 	}
+}
+
+/*
+ * A fid the server may hold though the request that made it (or was to
+ * end it) timed out: clunk it, so a slow link does not leak the server's
+ * fids.  "unknown fid" is as good an answer as Rclunk.  Fid numbers are
+ * never reused, so a late clunk cannot hit another fid.  Caller holds
+ * client->lock and has already let go of the fid's slot here.
+ */
+static void clunk_lost_locked(struct ninep_client *client, uint32_t fid)
+{
+	uint16_t tag;
+	struct ninep_tag_entry *entry = alloc_tag_locked(client, &tag);
+
+	if (!entry) {
+		LOG_WRN("fid %u: no tag to clunk it; the server keeps it", fid);
+		return;
+	}
+	int len = ninep_build_tclunk(entry->tx, client->buf_size, tag, fid);
+
+	if (len > 0 && send_and_wait(client, entry, len, 0) == -ETIMEDOUT) {
+		LOG_WRN("fid %u: clunk timed out too; the server may keep it", fid);
+	}
+	free_tag_locked(client, tag);
 }
 
 /*
@@ -577,8 +637,11 @@ int ninep_client_version(struct ninep_client *client)
 		return len;
 	}
 
-	/* Override tag to NOTAG for version */
+	/* Override tag to NOTAG for version, and free it by that: by the
+	 * number it was given it would be found by nothing, and a later
+	 * Rversion would go to it, not to its own request */
 	entry->tag = NINEP_NOTAG;
+	tag = NINEP_NOTAG;
 
 	/* Send and wait — version is idempotent, safe to retry */
 	int ret = send_and_wait(client, entry, len, client->max_retries);
@@ -621,6 +684,13 @@ int ninep_client_version(struct ninep_client *client)
 		client->msize = client->buf_size;
 	}
 	LOG_INF("Negotiated msize: %u", client->msize);
+
+	/* version(5): a Tversion ends every fid of the session before it.
+	 * Their numbers are not handed out again (next_fid only grows), so a
+	 * stale one used later is only an "unknown fid". */
+	for (size_t i = 0; i < client->max_fids; i++) {
+		client->fids[i].in_use = false;
+	}
 
 	free_tag_locked(client, tag);
 	k_mutex_unlock(&client->lock);
@@ -678,6 +748,9 @@ afid_allocated:;
 		struct ninep_client_fid *cfid = find_fid_locked(client, allocated_afid);
 		if (cfid) cfid->in_use = false;
 		free_tag_locked(client, tag);
+		if (ret == -ETIMEDOUT) {
+			clunk_lost_locked(client, allocated_afid);
+		}
 		k_mutex_unlock(&client->lock);
 		return ret;
 	}
@@ -748,6 +821,9 @@ fid_allocated:;
 		struct ninep_client_fid *cfid = find_fid_locked(client, allocated_fid);
 		if (cfid) cfid->in_use = false;
 		free_tag_locked(client, tag);
+		if (ret == -ETIMEDOUT) {
+			clunk_lost_locked(client, allocated_fid);
+		}
 		k_mutex_unlock(&client->lock);
 		return ret;
 	}
@@ -831,11 +907,12 @@ fid_allocated:;
 		        entry->tag, fid, allocated_fid, nwname,
 		        nwname > 0 ? (int)wname_lens[0] : 0,
 		        nwname > 0 ? wnames[0] : "");
-		/* Free fid locally — server state is unknown but we can't
-		 * leak client-side fids on every timeout */
+		/* Free fid locally, and clunk it in case the server
+		 * made it before the answer was lost */
 		struct ninep_client_fid *cfid = find_fid_locked(client, allocated_fid);
 		if (cfid) cfid->in_use = false;
 		free_tag_locked(client, tag);
+		clunk_lost_locked(client, allocated_fid);
 		k_mutex_unlock(&client->lock);
 		return ret;
 	} else if (ret < 0) {
@@ -1234,6 +1311,10 @@ int ninep_client_remove(struct ninep_client *client, uint32_t fid)
 	}
 
 	free_tag_locked(client, tag);
+	if (ret == -ETIMEDOUT) {
+		/* not a second remove: the first may have been done */
+		clunk_lost_locked(client, fid);
+	}
 	k_mutex_unlock(&client->lock);
 	return ret;
 }
@@ -1270,6 +1351,10 @@ int ninep_client_clunk(struct ninep_client *client, uint32_t fid)
 	}
 
 	free_tag_locked(client, tag);
+	if (ret == -ETIMEDOUT) {
+		/* once more: a second clunk of a fid never reused is safe */
+		clunk_lost_locked(client, fid);
+	}
 	k_mutex_unlock(&client->lock);
 	return ret;
 }

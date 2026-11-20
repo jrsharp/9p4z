@@ -55,6 +55,7 @@ struct ninep_tag_entry {
 	uint8_t *tx;            /* This tag's TX buffer (buf_size bytes) */
 	uint8_t *rx;            /* This tag's RX buffer (buf_size bytes) */
 	uint32_t rx_len;        /* Length of the response in rx */
+	int64_t since;          /* k_uptime_get() when allocated */
 };
 
 /**
