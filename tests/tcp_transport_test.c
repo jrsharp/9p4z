@@ -14,6 +14,7 @@
 
 #include <zephyr/ztest.h>
 #include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
 #include <zephyr/9p/transport_tcp.h>
 #include <zephyr/9p/protocol.h>
 #include <zephyr/9p/server.h>

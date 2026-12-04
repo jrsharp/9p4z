@@ -106,3 +106,27 @@ tests:
       - CONFIG_NET_BUF_RX_COUNT=16
       - CONFIG_NET_BUF_TX_COUNT=16
     min_ram: 256
+
+  # The TCP client transport against the TCP server, on native_sim's host
+  # sockets (NSOS): Zephyr's own loopback does not carry these TCP tests
+  # on native_sim (IPv4 is refused at an [::] listener; ::1 times out).
+  libraries.ninep.tcp_client:
+    tags: ninep tcp transport integration
+    platform_allow: native_sim native_sim/native/64
+    extra_configs:
+      - CONFIG_ZTEST=y
+      - CONFIG_NINEP=y
+      - CONFIG_NINEP_SERVER=y
+      - CONFIG_NINEP_CLIENT=y
+      - CONFIG_NINEP_TRANSPORT_TCP=y
+      - CONFIG_NINEP_TRANSPORT_TCP_CLIENT=y
+      - CONFIG_NETWORKING=y
+      - CONFIG_NET_IPV4=y
+      - CONFIG_NET_IPV6=y
+      - CONFIG_NET_TCP=y
+      - CONFIG_NET_SOCKETS=y
+      - CONFIG_NET_SOCKETS_OFFLOAD=y
+      - CONFIG_NET_NATIVE_OFFLOADED_SOCKETS=y
+      - CONFIG_NET_DRIVERS=y
+      - CONFIG_TEST_RANDOM_GENERATOR=y
+      - CONFIG_HEAP_MEM_POOL_SIZE=262144

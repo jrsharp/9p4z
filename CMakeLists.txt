@@ -34,11 +34,14 @@ endif()
 
 if(CONFIG_NINEP_CLIENT)
   zephyr_library_sources(src/client.c)
+  zephyr_library_sources(src/dial.c)
 endif()
 
 if(CONFIG_NINEP_TRANSPORT_UART)
   zephyr_library_sources(src/transport_uart.c)
 endif()
+
+zephyr_library_sources_ifdef(CONFIG_NINEP_TRANSPORT_TCP_CLIENT src/transport_tcp_client.c)
 
 if(CONFIG_NINEP_TRANSPORT_TCP)
   zephyr_library_sources(src/transport_tcp.c)

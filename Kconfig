@@ -222,6 +222,28 @@ config NINEP_TRANSPORT_TCP
 
 	  When CONFIG_NET_IPV6 is disabled, operates in IPv4-only mode.
 
+config NINEP_TRANSPORT_TCP_CLIENT
+	bool "TCP Client Transport"
+	depends on NETWORKING || ARCH_POSIX
+	help
+	  Dial out to a 9P server over TCP: the counterpart of the L2CAP
+	  client transport (ninep_transport_tcp_client_init). Connects once
+	  per ninep_transport_start(); redialing is the caller's. Works over
+	  Zephyr's TCP stack, native_sim's offloaded host sockets and
+	  Emscripten's TCP-over-WebSocket.
+
+config NINEP_TCP_CLIENT_RECV_STACK_SIZE
+	int "TCP client receive thread stack size"
+	depends on NINEP_TRANSPORT_TCP_CLIENT
+	default 16384 if ARCH_POSIX
+	default 3584
+	help
+	  Taken from the heap (or the config's stack_alloc) on connect and
+	  given back on stop. recv_cb runs on it, and a 9P client's decoder
+	  recurses into the caller's namespace: 2560 overflowed there, 3584
+	  holds. native_sim and Emscripten builds, with host-backed stacks
+	  and larger msizes, get 16384.
+
 config NINEP_TCP_SESSION_POOL
 	bool "TCP session pool: several clients at once"
 	depends on NINEP_TRANSPORT_TCP && NINEP_SERVER
@@ -247,6 +269,30 @@ config NINEP_TCP_SESSION_STACK_SIZE
 	default 4096
 	help
 	  Filesystem callbacks run on it, as on transport_tcp's thread.
+
+config NINEP_TCP_KEEPALIVE_IDLE
+	int "Seconds a quiet TCP client waits before it is probed"
+	default 60
+	range 0 7200
+	help
+	  TCP keepalive on each client's connection, so a client that went
+	  away without closing (a deck that changed address, a dropped
+	  Wi-Fi link) loses its session instead of holding the slot for
+	  good. After this many seconds of silence the server probes every
+	  NINEP_TCP_KEEPALIVE_INTERVAL seconds, and drops the client after
+	  NINEP_TCP_KEEPALIVE_COUNT unanswered probes. A live client's
+	  kernel answers the probes, however long it idles. 0 turns it off.
+	  On Zephyr's own TCP stack this needs CONFIG_NET_TCP_KEEPALIVE.
+
+config NINEP_TCP_KEEPALIVE_INTERVAL
+	int "Seconds between keepalive probes"
+	default 10
+	range 1 600
+
+config NINEP_TCP_KEEPALIVE_COUNT
+	int "Unanswered keepalive probes before the client is dropped"
+	default 3
+	range 1 32
 
 endif
 

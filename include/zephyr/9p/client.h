@@ -55,6 +55,7 @@ struct ninep_tag_entry {
 	uint8_t *tx;            /* This tag's TX buffer (buf_size bytes) */
 	uint8_t *rx;            /* This tag's RX buffer (buf_size bytes) */
 	uint32_t rx_len;        /* Length of the response in rx */
+	int64_t since;          /* k_uptime_get() when allocated */
 };
 
 /**
@@ -300,6 +301,22 @@ int ninep_client_stat(struct ninep_client *client, uint32_t fid,
  */
 int ninep_client_create(struct ninep_client *client, uint32_t fid,
                         const char *name, uint32_t perm, uint8_t mode);
+
+/**
+ * @brief Change a file's stat (Twstat/Rwstat)
+ *
+ * Start from ninep_stat_dontchange() and set what is to change: a name
+ * renames the file within its directory, a length truncates it.  A
+ * server takes all the changes or none.
+ *
+ * @param client Client instance
+ * @param fid FID of the file
+ * @param stat The changes
+ * @return 0 on success, negative error code on failure (the server's
+ *         reason in ninep_client_last_ename())
+ */
+int ninep_client_wstat(struct ninep_client *client, uint32_t fid,
+                       const struct ninep_stat *stat);
 
 /**
  * @brief Remove file (Tremove/Rremove)

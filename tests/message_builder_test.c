@@ -309,6 +309,60 @@ ZTEST(ninep_message_builder, test_build_tstat)
 	zassert_equal(fid, 15, "Wrong fid");
 }
 
+ZTEST(ninep_message_builder, test_build_twstat_rename)
+{
+	struct ninep_stat st;
+
+	ninep_stat_dontchange(&st);
+	st.name = "new.txt";
+
+	int ret = ninep_build_twstat(test_buffer, sizeof(test_buffer), 9, 21, &st);
+	/* header 7, fid 4, n 2, stat 2+41+7+3*2 */
+	size_t stat_size = 2 + 4 + 13 + 4 + 4 + 4 + 8 + (2 + 7) + 3 * 2;
+	zassert_equal(ret, 7 + 4 + 2 + 2 + stat_size, "Wrong message size %d", ret);
+
+	struct ninep_msg_header hdr;
+	zassert_equal(ninep_parse_header(test_buffer, ret, &hdr), 0);
+	zassert_equal(hdr.type, NINEP_TWSTAT, "Wrong message type");
+	zassert_equal(hdr.tag, 9, "Wrong tag");
+	zassert_equal(hdr.size, ret, "Wrong header size");
+
+	const uint8_t *b = test_buffer;
+	zassert_equal(b[7] | b[8] << 8 | b[9] << 16 | b[10] << 24, 21, "Wrong fid");
+	zassert_equal(b[11] | b[12] << 8, 2 + stat_size, "Wrong n");
+	zassert_equal(b[13] | b[14] << 8, stat_size, "Wrong stat size");
+	/* type, dev, qid, mode, atime, mtime, length: all ones */
+	for (size_t i = 15; i < 15 + 2 + 4 + 13 + 4 + 4 + 4 + 8; i++) {
+		zassert_equal(b[i], 0xff, "byte %zu not \"don't change\"", i);
+	}
+	size_t off = 15 + 39;
+	zassert_equal(b[off] | b[off + 1] << 8, 7, "Wrong name length");
+	zassert_mem_equal(b + off + 2, "new.txt", 7, "Wrong name");
+	off += 2 + 7;
+	for (int i = 0; i < 3; i++, off += 2) {
+		zassert_equal(b[off] | b[off + 1] << 8, 0, "uid/gid/muid not empty");
+	}
+	zassert_equal(off, ret, "Trailing bytes");
+}
+
+ZTEST(ninep_message_builder, test_build_twstat_truncate)
+{
+	struct ninep_stat st;
+
+	ninep_stat_dontchange(&st);
+	st.length = 0;
+
+	int ret = ninep_build_twstat(test_buffer, sizeof(test_buffer), 1, 2, &st);
+	zassert_equal(ret, 7 + 4 + 2 + 2 + 39 + 4 * 2, "Wrong message size %d", ret);
+	for (int i = 0; i < 8; i++) {
+		zassert_equal(test_buffer[15 + 31 + i], 0, "length not 0");
+	}
+	zassert_equal(ninep_build_twstat(test_buffer, 20, 1, 2, &st), -EINVAL,
+		      "too small a buffer accepted");
+	zassert_equal(ninep_build_twstat(test_buffer, sizeof(test_buffer), 1, 2, NULL),
+		      -EINVAL, "NULL stat accepted");
+}
+
 ZTEST(ninep_message_builder, test_tread_buffer_size_validation)
 {
 	/* Test buffer too small */

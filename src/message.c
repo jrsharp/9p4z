@@ -652,6 +652,83 @@ int ninep_build_tcreate(uint8_t *buf, size_t buf_len, uint16_t tag,
 	return offset;
 }
 
+void ninep_stat_dontchange(struct ninep_stat *stat)
+{
+	if (!stat) {
+		return;
+	}
+	memset(stat, 0xff, sizeof(*stat));
+	stat->name = NULL;
+	stat->uid = NULL;
+	stat->gid = NULL;
+	stat->muid = NULL;
+}
+
+int ninep_build_twstat(uint8_t *buf, size_t buf_len, uint16_t tag, uint32_t fid,
+                       const struct ninep_stat *stat)
+{
+	if (!buf || !stat) {
+		return -EINVAL;
+	}
+
+	const char *str[4] = { stat->name, stat->uid, stat->gid, stat->muid };
+	size_t slen[4];
+	size_t strings = 0;
+
+	for (int i = 0; i < 4; i++) {
+		slen[i] = str[i] ? strlen(str[i]) : 0;
+		if (slen[i] > UINT16_MAX) {
+			return -EINVAL;
+		}
+		strings += 2 + slen[i];
+	}
+
+	/* stat: size[2] type[2] dev[4] qid[13] mode[4] atime[4] mtime[4]
+	 * length[8] name[s] uid[s] gid[s] muid[s]; size excludes itself */
+	size_t stat_size = 2 + 4 + 13 + 4 + 4 + 4 + 8 + strings;
+	/* header[7] fid[4] n[2] stat[2 + stat_size] */
+	size_t msg_size = 7 + 4 + 2 + 2 + stat_size;
+
+	if (stat_size > UINT16_MAX - 2 || msg_size > buf_len) {
+		return -EINVAL;
+	}
+
+	struct ninep_msg_header hdr = {
+		.size = msg_size,
+		.type = NINEP_TWSTAT,
+		.tag = tag,
+	};
+	int ret = ninep_write_header(buf, buf_len, &hdr);
+
+	if (ret < 0) {
+		return ret;
+	}
+
+	size_t offset = 7;
+
+	write_u32_le(buf, &offset, fid);
+	write_u16_le(buf, &offset, (uint16_t)(2 + stat_size));
+	write_u16_le(buf, &offset, (uint16_t)stat_size);
+	write_u16_le(buf, &offset, stat->type);
+	write_u32_le(buf, &offset, stat->dev);
+	ret = ninep_write_qid(buf, buf_len, &offset, &stat->qid);
+	if (ret < 0) {
+		return ret;
+	}
+	write_u32_le(buf, &offset, stat->mode);
+	write_u32_le(buf, &offset, stat->atime);
+	write_u32_le(buf, &offset, stat->mtime);
+	write_u64_le(buf, &offset, stat->length);
+	for (int i = 0; i < 4; i++) {
+		ret = ninep_write_string(buf, buf_len, &offset, str[i], (uint16_t)slen[i]);
+		if (ret < 0) {
+			return ret;
+		}
+	}
+
+	return offset;
+}
+
 int ninep_build_tremove(uint8_t *buf, size_t buf_len, uint16_t tag, uint32_t fid)
 {
 	if (!buf || buf_len < 11) {
