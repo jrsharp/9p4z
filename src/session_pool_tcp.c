@@ -197,6 +197,34 @@ static void conn_recv_thread(void *a, void *b, void *d)
 
 /* ---- the pool ---- */
 
+/* A client that vanishes without a FIN (a deck that changed address)
+ * never reads as disconnected, so its slot is held for good and the
+ * pool fills with ghosts. Probing the quiet ones turns that into a
+ * receive error, which frees the session as a disconnect would. */
+static void conn_keepalive(int s, const char *peer)
+{
+#if CONFIG_NINEP_TCP_KEEPALIVE_IDLE > 0
+	int on = 1;
+	int idle = CONFIG_NINEP_TCP_KEEPALIVE_IDLE;
+	int intvl = CONFIG_NINEP_TCP_KEEPALIVE_INTERVAL;
+	int cnt = CONFIG_NINEP_TCP_KEEPALIVE_COUNT;
+
+	if (zsock_setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on)) < 0 ||
+	    zsock_setsockopt(s, IPPROTO_TCP, TCP_KEEPIDLE, &idle,
+			     sizeof(idle)) < 0 ||
+	    zsock_setsockopt(s, IPPROTO_TCP, TCP_KEEPINTVL, &intvl,
+			     sizeof(intvl)) < 0 ||
+	    zsock_setsockopt(s, IPPROTO_TCP, TCP_KEEPCNT, &cnt,
+			     sizeof(cnt)) < 0) {
+		LOG_WRN("%s: no TCP keepalive (%d); a vanished client keeps "
+			"its slot", peer, errno);
+	}
+#else
+	ARG_UNUSED(s);
+	ARG_UNUSED(peer);
+#endif
+}
+
 static void accept_thread(void *a, void *b, void *d)
 {
 	ARG_UNUSED(b);
@@ -247,6 +275,8 @@ static void accept_thread(void *a, void *b, void *d)
 			zsock_close(s);
 			continue;
 		}
+
+		conn_keepalive(s, peer);
 
 		struct tcp_conn *c = &pool->conns[ss->session_id];
 

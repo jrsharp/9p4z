@@ -248,6 +248,30 @@ config NINEP_TCP_SESSION_STACK_SIZE
 	help
 	  Filesystem callbacks run on it, as on transport_tcp's thread.
 
+config NINEP_TCP_KEEPALIVE_IDLE
+	int "Seconds a quiet TCP client waits before it is probed"
+	default 60
+	range 0 7200
+	help
+	  TCP keepalive on each client's connection, so a client that went
+	  away without closing (a deck that changed address, a dropped
+	  Wi-Fi link) loses its session instead of holding the slot for
+	  good. After this many seconds of silence the server probes every
+	  NINEP_TCP_KEEPALIVE_INTERVAL seconds, and drops the client after
+	  NINEP_TCP_KEEPALIVE_COUNT unanswered probes. A live client's
+	  kernel answers the probes, however long it idles. 0 turns it off.
+	  On Zephyr's own TCP stack this needs CONFIG_NET_TCP_KEEPALIVE.
+
+config NINEP_TCP_KEEPALIVE_INTERVAL
+	int "Seconds between keepalive probes"
+	default 10
+	range 1 600
+
+config NINEP_TCP_KEEPALIVE_COUNT
+	int "Unanswered keepalive probes before the client is dropped"
+	default 3
+	range 1 32
+
 endif
 
 config NINEP_TRANSPORT_L2CAP
